@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="775" viewBox="0 0 1000 775" role="img" aria-labelledby="title desc">
+<title id="title">How Johnson blocking and SCC-boundary pruning reduce the search</title>
+<desc id="desc">The original graph and the augmented search graph appear above three aligned traces. All traces first reach a dead end at b. Blocking skips a second visit to b from q. Pruning stops at u before visiting either suffix to T, then returns true to release b so that both prime paths can be found. The variants make 17, 16, and 13 calls to Circuit.</desc>
+<defs>
+  <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#334155"/></marker>
+  <marker id="aux-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#6d38a8"/></marker>
+</defs>
+<style>
+  text { font-family: "DejaVu Sans", sans-serif; fill:#152335; font-size:17px }
+  .heading { font-size:22px; font-weight:700 }
+  .label { font-weight:700 }
+  .small { font-size:16px }
+  .muted { fill:#425367 }
+  .blue { fill:#075985 }
+  .orange { fill:#9a3412 }
+  .green { fill:#166534 }
+  .purple { fill:#6d38a8 }
+  .path { font-family: "DejaVu Sans Mono", monospace; font-size:17px }
+  .edge,.aux { fill:none; stroke:#334155; stroke-width:1.75; marker-end:url(#arrow) }
+  .both { marker-start:url(#arrow) }
+  .aux { stroke:#6d38a8; stroke-dasharray:5 4; marker-end:url(#aux-arrow) }
+</style>
+<rect width="1000" height="775" fill="white"/>
+
+<text x="16" y="29" class="heading" >(a) Input graph</text>
+<text x="516" y="29" class="heading" >(b) Augmented search graph for a</text>
+<g transform="translate(16,46)">
+<rect x="83" y="12" width="182" height="115" rx="12" fill="#f3f6fa" stroke="#71829a" stroke-dasharray="5 4"/>
+<text x="255" y="31" class="small muted" text-anchor="end">SCC</text>
+<path d="M108.0 53.0 L108.0 87.0" class="edge both"/>
+<path d="M123.0 38.0 L167.0 38.0" class="edge both"/>
+<path d="M119.3 92.2 L170.7 47.8" class="edge both"/>
+<path d="M192.1 49.1 L229.9 90.9" class="edge"/>
+<path d="M225.0 102.0 L123.0 102.0" class="edge"/>
+<path d="M255.0 102.0 L294.0 102.0" class="edge"/>
+<path d="M319.4 91.2 L360.6 48.8" class="edge"/>
+<path d="M324.0 102.0 L418.0 102.0" class="edge"/>
+<path d="M381.4 48.8 L422.6 91.2" class="edge"/>
+<path d="M48.0 102.0 L93.0 102.0" class="edge"/>
+<circle cx="33" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="33" y="108" class="label" text-anchor="middle">S</text>
+<circle cx="108" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="108" y="44" class="label" text-anchor="middle">a</text>
+<circle cx="108" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="108" y="108" class="label" text-anchor="middle">b</text>
+<circle cx="182" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="182" y="44" class="label" text-anchor="middle">d</text>
+<circle cx="240" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="240" y="108" class="label" text-anchor="middle">q</text>
+<circle cx="309" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="309" y="108" class="label" text-anchor="middle">u</text>
+<circle cx="371" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="371" y="44" class="label" text-anchor="middle">v</text>
+<circle cx="433" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="433" y="108" class="label" text-anchor="middle">T</text>
+</g>
+<g transform="translate(516,46)">
+<rect x="83" y="12" width="182" height="115" rx="12" fill="#f3f6fa" stroke="#71829a" stroke-dasharray="5 4"/>
+<text x="255" y="31" class="small muted" text-anchor="end">SCC</text>
+<path d="M108.0 53.0 L108.0 87.0" class="edge both"/>
+<path d="M123.0 38.0 L167.0 38.0" class="edge both"/>
+<path d="M119.3 92.2 L170.7 47.8" class="edge both"/>
+<path d="M192.1 49.1 L229.9 90.9" class="edge"/>
+<path d="M225.0 102.0 L123.0 102.0" class="edge"/>
+<path d="M255.0 102.0 L294.0 102.0" class="edge"/>
+<path d="M319.4 91.2 L360.6 48.8" class="edge"/>
+<path d="M324.0 102.0 L418.0 102.0" class="edge"/>
+<path d="M381.4 48.8 L422.6 91.2" class="edge"/>
+<path d="M48.0 38.0 L93.0 38.0" class="aux"/>
+<path d="M433 117 V136 Q433 151 418 151 H48 Q33 151 33 136 V53" class="aux"/>
+<circle cx="33" cy="38" r="14" fill="#f4eafa" stroke="#6d38a8" stroke-width="1.7"/>
+<text x="33" y="44" class="label purple" text-anchor="middle">x</text>
+<circle cx="108" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="108" y="44" class="label" text-anchor="middle">a</text>
+<circle cx="108" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="108" y="108" class="label" text-anchor="middle">b</text>
+<circle cx="182" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="182" y="44" class="label" text-anchor="middle">d</text>
+<circle cx="240" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="240" y="108" class="label" text-anchor="middle">q</text>
+<circle cx="309" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="309" y="108" class="label" text-anchor="middle">u</text>
+<circle cx="371" cy="38" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="371" y="44" class="label" text-anchor="middle">v</text>
+<circle cx="433" cy="102" r="14" fill="white" stroke="#334155" stroke-width="1.7"/>
+<text x="433" y="108" class="label" text-anchor="middle">T</text>
+</g>
+<text x="16" y="199" class="small muted" >Shading marks the input SCC of a.</text>
+<text x="516" y="219" class="small muted" >Dashed edges add x → a and T → x. S is outside the search SCC.</text>
+<rect x="16" y="234" width="968" height="72" rx="8" fill="#eff3f8" stroke="none"/>
+<text x="30" y="259" class="label" >1  Start at x and take a → d first</text>
+<text x="30" y="285" class="path" >x → a → d → b</text>
+<text x="220" y="285" class="" >At b, both successors (a and d) are on the stack. Backtrack and take d → q.</text>
+<rect x="16" y="320" width="312" height="271" rx="8" fill="#f8fafc" stroke="#d2dbe5"/>
+<text x="29" y="346" class="label" >Johnson without blocking</text>
+<text x="29" y="368" class="small muted" >No blocked set, map, or pruning</text>
+<text x="29" y="578" class="small" >Pop q and d, then try a → b.</text>
+<rect x="344" y="320" width="312" height="271" rx="8" fill="#f8fafc" stroke="#d2dbe5"/>
+<text x="357" y="346" class="label" >Johnson without pruning</text>
+<text x="357" y="368" class="small muted" >Blocking on · pruning off</text>
+<text x="357" y="578" class="small" >Cycle closure unblocks d, then b.</text>
+<rect x="672" y="320" width="312" height="271" rx="8" fill="#f8fafc" stroke="#d2dbe5"/>
+<text x="685" y="346" class="label" >Johnson with pruning</text>
+<text x="685" y="368" class="small muted" >Blocking on · pruning on</text>
+<text x="685" y="578" class="small" >The prune signal unblocks d, then b.</text>
+<text x="29" y="397" class="label" >2  From x → a → d → q</text>
+<text x="29" y="421" class="small" >Try q → b. Same dead end.</text>
+<rect x="353" y="379" width="294" height="52" rx="8" fill="#e8f4fc" stroke="none"/>
+<text x="357" y="397" class="label" >2  From x → a → d → q</text>
+<text x="357" y="421" class="small blue" >Skip q → b. b is still blocked.</text>
+<rect x="681" y="379" width="294" height="52" rx="8" fill="#e8f4fc" stroke="none"/>
+<text x="685" y="397" class="label" >2  From x → a → d → q</text>
+<text x="685" y="421" class="small blue" >Skip q → b. b is still blocked.</text>
+<text x="29" y="455" class="label" >3  Follow q → u</text>
+<path d="M39 469 V509 M39 481 H55 M39 509 H55" fill="none" stroke="#687b91" stroke-width="1.5"/>
+<text x="62" y="487" class="path" >T → x</text>
+<text x="62" y="515" class="path" >v → T → x</text>
+<text x="29" y="544" class="small orange" >Reject both since b can precede a.</text>
+<text x="357" y="455" class="label" >3  Follow q → u</text>
+<path d="M367 469 V509 M367 481 H383 M367 509 H383" fill="none" stroke="#687b91" stroke-width="1.5"/>
+<text x="390" y="487" class="path" >T → x</text>
+<text x="390" y="515" class="path" >v → T → x</text>
+<text x="357" y="544" class="small orange" >Reject both since b can precede a.</text>
+<rect x="681" y="437" width="294" height="116" rx="8" fill="#fdf0e8" stroke="none"/>
+<text x="685" y="455" class="label" >3  Check q → u at the SCC exit</text>
+<text x="685" y="482" class="small orange" >b is missing from the prefix.</text>
+<text x="685" y="508" class="small orange" >Cut both suffixes at u.</text>
+<text x="685" y="536" class="small" >Return true to trigger unblocking.</text>
+<rect x="16" y="600" width="312" height="52" rx="8" fill="#eff3f8"/>
+<rect x="344" y="600" width="312" height="52" rx="8" fill="#e8f4fc"/>
+<rect x="672" y="600" width="312" height="52" rx="8" fill="#fdf0e8"/>
+<text x="29" y="621" class="label">17 Circuit calls</text>
+<text x="29" y="642" class="small muted">Baseline</text>
+<text x="357" y="621" class="label">16 Circuit calls</text>
+<text x="357" y="642" class="small blue">1 saved by blocking</text>
+<text x="685" y="621" class="label">13 Circuit calls</text>
+<text x="685" y="642" class="small"><tspan class="label">4 saved</tspan> (<tspan class="blue">1 blocking</tspan> + <tspan class="orange">3 pruning</tspan>)</text>
+<text x="16" y="676" class="small muted">Totals cover the full traversal from x, including the call that prunes at u.</text>
+<rect x="16" y="686" width="968" height="75" rx="8" fill="#eff8f2" stroke="#cee4d5"/>
+<text x="30" y="713" class="label green">4  All three now take a → b and emit the same two prime paths</text>
+<text x="30" y="740" class="path green">a → b → d → q → u → T</text>
+<text x="421" y="740" class="path green">a → b → d → q → u → v → T</text>
+</svg>

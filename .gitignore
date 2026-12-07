@@ -42,3 +42,8 @@ zzz.py
 notebooks/prime_paths_exp_results
 notebooks/prime_paths_paper_time_experiments.ipynb
 notebooks/prime_paths_papier_time_experiments.ipynb
+
+notebooks/experiments/prime_paths_papier/reproduced_results/
+notebooks/experiments/prime_paths_papier/without_pruning_results/
+notebooks/experiments/prime_paths_papier/pruning_ablation_results/
+notebooks/experiments/prime_paths_papier/benchmark_results/audit.jsonl
