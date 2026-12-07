@@ -578,48 +578,49 @@ class MaxSimplePathGenerator(PrimePathCore):
         blocked_set: set,
         blocked_dict: dict,
         skip_validation = False,
-        passed_validation = True,
     ):
-        """
-        DFS part from Jonson's algorithm (version for max simple paths)
-        """
+        """Yield candidate cycles and return whether to unblock this vertex."""
         if not skip_validation:
-            passed_validation, skip_validation = self.left_extendability_validation(stack, node_id)
+            passed_validation, skip_validation = self.left_extendability_validation(
+                stack, node_id
+            )
             if not passed_validation:
-                return
+                # Another prefix may still reach this vertex without being pruned.
+                return True
 
-        found_cycle = False
+        should_unblock = False
         stack.append(node_id)
         blocked_set.add(node_id)
 
         for outgoing_node_id in induced_graph[node_id]:
-            
             if stack[0] == outgoing_node_id:
                 yield (*stack, outgoing_node_id)
-                found_cycle = True
+                should_unblock = True
 
-            elif outgoing_node_id not in blocked_set:
-                for result in self.dfs_jonson(
-                    outgoing_node_id,
-                    induced_graph,
-                    stack,
-                    blocked_set,
-                    blocked_dict,
-                    skip_validation,
-                    passed_validation
+            elif (
+                outgoing_node_id not in blocked_set and outgoing_node_id not in stack
+            ):
+                if (
+                    yield from self.dfs_jonson(
+                        outgoing_node_id,
+                        induced_graph,
+                        stack,
+                        blocked_set,
+                        blocked_dict,
+                        skip_validation,
+                    )
                 ):
-                    yield result
-                    found_cycle = True
+                    should_unblock = True
 
-        if found_cycle:
-            self.unblock(blocked_set, blocked_dict, node_id)
+        if should_unblock:
+            if node_id in blocked_set:
+                self.unblock(blocked_set, blocked_dict, node_id)
         else:
             for outgoing_node_id in induced_graph[node_id]:
-                if node_id not in blocked_dict[outgoing_node_id]:
-                    blocked_dict[outgoing_node_id].add(node_id)
+                blocked_dict[outgoing_node_id].add(node_id)
 
         stack.pop()
-        return
+        return should_unblock
 
     def get_maximal_simple_path_for_node_id(
         self, node_id: str, artificial_node: str = "ArtificialNode"

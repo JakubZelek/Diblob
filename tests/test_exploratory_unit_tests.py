@@ -2,9 +2,37 @@
 Exploratory tests for diblob. Tests combine functionality available in entire package.
 """
 
+from diblob.algorithms import MaxSimplePathGenerator
 from diblob.digraph_manager import DigraphManager
 from diblob.factory import DiblobFactory
 from diblob.tools import display_digraph
+
+
+def test_pruned_prefix_does_not_block_another_prefix():
+    graph = {
+        "0": ["1"],
+        "1": ["2", "1", "3"],
+        "2": ["3", "1", "4"],
+        "3": ["4", "1", "2"],
+        "4": [],
+    }
+    generator = MaxSimplePathGenerator(DigraphManager({"G0": graph}))
+    # Visit 2 -> 3 first, so that reaching 4 triggers the SCC-boundary pruning.
+    induced_graph = {
+        "ArtificialNode": ["2"],
+        "1": graph["1"],
+        "2": graph["2"],
+        "3": graph["3"],
+        "4": ["ArtificialNode"],
+    }
+
+    cycles = list(generator.dfs_jonson(
+        "ArtificialNode", induced_graph, [], set(),
+        {node: set() for node in induced_graph},
+    ))
+
+    assert ("ArtificialNode", "2", "1", "3", "4", "ArtificialNode") in cycles
+    assert ("ArtificialNode", "2", "3", "4", "ArtificialNode") not in cycles
 
 
 def test_exploratory_dag_decomposition():
