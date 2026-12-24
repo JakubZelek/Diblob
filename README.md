@@ -11,7 +11,7 @@ The package focuses on JSON-based representations of digraphs, enabling intuitiv
 - Generate test coverage based on multiple criteria ([Go to Testing Criterions](#testing-criterions)):
   - Node Coverage (test cases streaming),
   - Edge Coverage (including various variants, see [papier](http://sciencedirect.com/science/article/abs/pii/S0957417425008383))
-  - [Constrained edge coverage (FPT algorithms and worked example)](#constrained-edge-coverage),
+  - [Constrained edge coverage (FPT algorithms and worked examples)](#constrained-edge-coverage),
   - NSwitch Coverage,
   - Cycle Coverage (test cases streaming),
   - Simple Paths Coverage (test cases streaming, separated from simple cycles),
@@ -562,128 +562,356 @@ Note the argument applied to the functions:
 
 ## Constrained edge coverage
 
-Can a set of walks from `s` to `t` cover **every directed edge** while respecting constraints on the order of vertex visits? A walk may revisit vertices and edges. The solvers return a Boolean decision. They do not construct a minimum test suite or require simple paths.
+Can a set of walks from `s` to `t` cover **every directed edge** while respecting constraints on vertex visits? Each function returns `True` or `False`. Walks may repeat vertices and edges. The question concerns the existence of a suite, regardless of its size or cost.
 
-The problem and the NEGATIVE algorithm come from [Computational Complexity of Edge Coverage Problem for Constrained Control Flow Graphs](https://arxiv.org/abs/2602.18774). This branch also implements a solver that combines all five constraint types.
+| Walkthrough | Python function | What makes the decision possible? |
+| --- | --- | --- |
+| [1. NEGATIVE](#1-negative) | [`negative_edge_coverage`](src/diblob/side_algorithms/negative.py) | A different admissible walk can witness each edge. |
+| [2. ONCE and MAX-ONCE](#2-once-and-max-once) | [`once_max_once_edge_coverage`](src/diblob/side_algorithms/once_max_once.py) | Only a bounded number of walks can use limited pairs. |
+| [3. All five constraint types](#3-all-five-constraint-types) | [`constrained_edge_coverage`](src/diblob/side_algorithms/constrained_edge_coverage.py) | Track obligations within a walk and combine compatible walks across the suite. |
 
-### A two-test example
+The problem definitions and the last-visit algorithm for NEGATIVE come from [Computational Complexity of Edge Coverage Problem for Constrained Control Flow Graphs](https://arxiv.org/abs/2602.18774). This branch extends the implementation to mixed constraints. The second function calls the third with three empty constraint families. Its walkthrough isolates the part of the algorithm that handles occurrence limits.
 
-Every test must choose a branch after `x` and an exit from `j`.
+### Inputs and conventions
+
+From a checkout of this branch, run `python -m pip install -e .` with Python 3.10 or later. Each Python example below runs independently. Pass an adjacency mapping or a `DigraphManager`. Use distinct vertices `s` and `t`, with no incoming edge at `s` and no outgoing edge at `t`. As in the paper, each vertex should lie on an `s`-to-`t` walk. Parallel copies of an edge count as one directed edge.
+
+By default, an occurrence of `(x, y)` is a pair of positions **in the same walk** with `x` strictly before `y`. Adjacent positions count. For example, `x → a → x → y` contains two occurrences because both visits to `x` precede the same visit to `y`.
+
+| Keyword | Requirement for each pair `(x, y)` |
+| --- | --- |
+| `negative` | No test contains the pair. |
+| `once` | Exactly one occurrence across the entire suite. |
+| `max_once` | At most one occurrence across the entire suite. |
+| `positive` | At least one test contains the pair. |
+| `always` | Every visit to `x` has a later visit to `y` in the same test. |
+
+The examples and pseudocode use the default convention. [Literal mode](#literal-mode) explains how to require the nonempty fragments in the formal definitions.
+
+In the bounds below, `n` and `m` count vertices and edges, and `k` counts distinct **typed** constraints. Fixed-parameter tractability (FPT) means a running time of the form `f(k) · poly(n + m)`. The exponent of the graph size is independent of `k`. The dependence on `k` can still be large.
+
+### 1. NEGATIVE
+
+**Can we find a legal walk for each edge?** With only forbidden pairs, combining legal walks never creates a violation. We can therefore collect edges from different walks, even if no single walk can cover them all.
+
+#### Example with a merge
+
+```mermaid
+flowchart LR
+    s --> a --> j
+    s --> b --> j
+    j --> u --> t
+    j --> v --> t
+```
+
+Forbid `(a,u)` and `(b,v)`. The history at `j` matters. A walk arriving through `a` can only continue through `v`, while one arriving through `b` can only continue through `u`.
+
+| Last visits to constrained vertices | A legal walk | Edges it covers |
+| --- | --- | --- |
+| `a, v` | `s → a → j → v → t` | `s → a`, `a → j`, `j → v`, `v → t` |
+| `b, u` | `s → b → j → u → t` | `s → b`, `b → j`, `j → u`, `u → t` |
+
+Together the walks cover all eight edges. Adding `(b,u)` rules out both possible prefixes of `j → u`.
+
+```python
+from diblob.side_algorithms import negative_edge_coverage
+
+graph = {
+    "s": ["a", "b"], "a": ["j"], "b": ["j"],
+    "j": ["u", "v"], "u": ["t"], "v": ["t"], "t": [],
+}
+forbidden = [("a", "u"), ("b", "v")]
+assert negative_edge_coverage(graph, "s", "t", forbidden)
+assert not negative_edge_coverage(graph, "s", "t", forbidden + [("b", "u")])
+```
+
+#### Last visits step by step
+
+1. **Guess which constrained vertices occur and in what order they occur for the last time.** Try every ordered subset of the internal constraint endpoints, including the empty subset. Place `s` first and `t` last. The order `s, a, v, t` divides the first walk into three phases.
+2. **Reject impossible orders.** For a forbidden pair `(x,y)` with distinct endpoints, if both occur, the last `y` must precede the last `x`. For `(x,x)`, visiting `x` twice is forbidden.
+3. **Protect future visits.** During a phase, a vertex whose last visit has passed cannot appear again. A future mark `x` may occur early only if it may repeat and none of its forbidden targets still has a scheduled visit. For instance, if `y` is still ahead, visiting `x` now would already violate `(x,y)`, even if the last `x` comes after `y`. Unconstrained internal vertices may repeat freely.
+4. **Find all possible edges in the phase.** Search forward from the phase start and backward from its end through the permitted interior vertices. An edge `p → q` is usable if the forward search can reach `p` and the reverse search can reach `q` with the phase restrictions. In the first walk, the phase from `a` to `v` admits both `a → j` and `j → v`.
+5. **Commit coverage only after every phase succeeds.** Any phase witness can then be joined to witnesses for the other phases. Accumulate the resulting edge sets across orders.
+
+```text
+Negative(G, s, t, forbidden)
+    M ← internal endpoints of forbidden pairs
+    free ← V(G) minus M and {s, t}
+    uncovered ← E(G)
+    for each ordered subset L of M
+        order ← [s] followed by L followed by [t]
+        skip this order if some forbidden x ≠ y both occur with x before y
+        remaining ← vertices of L plus t
+        covered ← empty set
+        for each consecutive pair (a, b) in order
+            I ← free plus each x in remaining such that
+                 (x, x) is not forbidden and no forbidden (x, y) has y in remaining
+            F ← vertices reachable from a with all interior vertices in I
+            if b is unreachable under this rule
+                abandon this order
+            R ← vertices that can reach b with all interior vertices in I
+            add to covered each edge (p, q) with
+                p in F ∩ (I ∪ {a}) and q in R ∩ (I ∪ {b})
+            remove b from remaining
+        if every phase succeeded
+            uncovered ← uncovered minus covered
+        if uncovered is empty
+            return true
+    return false
+```
+
+**Why this is FPT.** With `r ≤ 2k` internal marks, there are `r! / (r-i)!` orders of length `i`. Summing over lengths gives fewer than `e · r!` orders. There are at most `r + 1` phases per order. Each uses two graph searches, an edge scan and checks on the constraints. A conservative time bound is `O(r! · (r + 1) · (n + m + k))` under standard set operations. Only one order is processed at a time, using `O(n + m + k)` space.
+
+### 2. ONCE and MAX-ONCE
+
+**Can the walks needed for different edges coexist?** Each ONCE or MAX-ONCE constraint gives the whole suite one allowed occurrence. ONCE also requires that occurrence to be used. Call these pairs *limited*. A walk that uses no limited pair is *neutral*.
+
+#### A two-test example
+
+```mermaid
+flowchart LR
+    s --> x --> i
+    i --> a --> j
+    i --> b --> j
+    j --> u --> t
+    j --> v --> t
+```
+
+Take `ONCE(x,u)` and `MAX-ONCE(x,v)`. Every test visits `x` and then exactly one of `u` and `v`. Write a two-bit mask in that order. A set bit means the walk has used the corresponding pair.
+
+| Walk | Mask at `j` | Mask at `t` |
+| --- | --- | --- |
+| `s → x → i → a → j → u → t` | `00` | `10` |
+| `s → x → i → b → j → v → t` | `00` | `01` |
+
+The masks are disjoint, the ONCE bit is present, and the two walks cover every edge. Now insert a third branch `i → c → j`. Every edge still has an individually valid witness, but every walk takes just one branch. The two available uses cannot cover three branches.
+
+```python
+from diblob.side_algorithms import once_max_once_edge_coverage
+
+graph = {
+    "s": ["x"], "x": ["i"], "i": ["a", "b"],
+    "a": ["j"], "b": ["j"], "j": ["u", "v"],
+    "u": ["t"], "v": ["t"], "t": [],
+}
+limits = {"once": [("x", "u")], "max_once": [("x", "v")]}
+assert once_max_once_edge_coverage(graph, "s", "t", **limits)
+
+third = {**graph, "i": ["a", "b", "c"], "c": ["j"]}
+assert not once_max_once_edge_coverage(third, "s", "t", **limits)
+
+# Removing MAX-ONCE lets any number of neutral walks leave through v.
+assert once_max_once_edge_coverage(third, "s", "t", once=[("x", "u")])
+```
+
+#### From individual walks to a suite
+
+1. **Track occurrences on one walk.** At each vertex, remember whether each relevant first endpoint has appeared zero times, once or at least twice. On arrival at `y`, each earlier `x` creates an occurrence of `(x,y)`. Reject a transition that creates a second occurrence. Process arrivals before recording the new visit, so a pair `(x,x)` needs two distinct positions.
+2. **Build the reachable product graph.** A product vertex is an original vertex together with this memory, including the used-pair mask. Different histories at the same vertex can have different continuations. Explore each reachable product vertex once, even when the input contains cycles.
+3. **Separate neutral walks.** Search backwards from sink states with an empty mask. Every edge on a walk to one of these states can be covered without consuming a limited pair. With both limits in the example, neither exit is neutral. With just ONCE, the walks through `v` can cover all three branches.
+4. **Select the remaining walks together.** Guess nonempty masks that are pairwise disjoint and whose union includes every ONCE bit. With `b` limited pairs, at most `b` walks in a feasible suite can have a nonempty mask. A single walk can use several bits. Keep considering additional compatible walks even after all ONCE bits are present, since a MAX-ONCE walk may be needed for coverage.
+5. **Check the routes.** For each chosen mask, consider possible sequences of marked strongly connected components (SCCs) in the product graph. The [shared coverage check](#shared-coverage-check) decides whether these sequences allow the walks to cover the outstanding edges. In the example the masks stay feasible after adding `c`. The route check detects the failure.
+
+```text
+OnceMaxOnce(G, s, t, once, maxOnce)
+    H ← reachable product tracking earlier visits and used limited pairs
+    A ← reachable sink states of H
+    discard product vertices that cannot reach A
+    if any original edge has no surviving copy
+        return false
+    if no disjoint collection of sink masks includes every ONCE bit in its union
+        return false
+
+    N ← sink states with an empty mask
+    R ← original edges minus edges on product walks ending in N
+    if R is empty
+        return true
+
+    for each collection of disjoint nonempty sink masks covering ONCE
+        for each choice of a marked SCC sequence per mask
+            if RoutesCover(H, G, R, chosen sequences)
+                return true
+    return false
+```
+
+**Why this is FPT.** For `b = k` limited pairs, at most `b` first endpoints need three-valued counters and each limited pair needs one used bit in default mode. This gives at most `3^b · 2^b` memory states per vertex. Constructing the reachable product takes `2^O(b) · (n + m)` time, absorbing factors polynomial in `b`. The number of selected walks is bounded by `b`. The [route and profile bounds](#why-the-route-check-is-fpt) give total time `f(b) · poly(n + m)`, potentially much larger than the product construction alone.
+
+### 3. All five constraint types
+
+**Which obligations belong to a walk, and which belong to the suite?** NEGATIVE and ALWAYS restrict individual walks. POSITIVE requires a witness somewhere in the suite. ONCE and MAX-ONCE restrict both individual walks and how their occurrences can be shared across the suite.
+
+#### A mixed example
+
+Add a third branch and a third exit. Use `ONCE(x,u)`, `MAX-ONCE(x,v)`, `NEGATIVE(a,w)` and `ALWAYS(c,w)`. Require positive witnesses for `(a,u)`, `(b,v)` and `(c,w)`.
 
 ```mermaid
 flowchart LR
     s --> x
     x --> a --> j
     x --> b --> j
+    x --> c --> j
     j --> u --> t
     j --> v --> t
+    j --> w --> t
 ```
 
-Suppose `ONCE(x,u)` and `MAX-ONCE(x,v)` hold. Every test visits `x`, then exactly one of `u` and `v`. Only one test may use each choice. These two walks cover every edge together.
+| Walk | Limited pairs used | Positive pairs witnessed | What happens at the second choice? |
+| --- | --- | --- | --- |
+| `s → x → a → j → u → t` | `(x,u)` | `(a,u)` | Choosing `w` here would violate NEGATIVE. |
+| `s → x → b → j → v → t` | `(x,v)` | `(b,v)` | The test uses the single allowed occurrence of `(x,v)`. |
+| `s → x → c → j → w → t` | none | `(c,w)` | Visiting `w` discharges the obligation opened at `c`. |
 
-| Walk | Branch covered | Constraint used |
-| --- | --- | --- |
-| `s → x → a → j → u → t` | `x → a → j` | `ONCE(x,u)` |
-| `s → x → b → j → v → t` | `x → b → j` | `MAX-ONCE(x,v)` |
-
-Now add a third branch `x → c → j`. Each edge still occurs on an individually valid walk. Covering all three branches requires at least three walks, but the two constraints together allow at most two. This is why checking edges independently can give the wrong answer.
-
-From a checkout of this branch, run `python -m pip install -e .` with Python 3.10 or later. Then try the example.
+The third walk is neutral even though it satisfies a positive constraint. Together the three walks cover all edges. Now also require `POSITIVE(b,u)`. Each of `(a,u)` and `(b,u)` has a witness in isolation. They require separate walks because `a` and `b` are on different branches. Both would use `(x,u)`, violating ONCE.
 
 ```python
-from diblob.side_algorithms import (
-    constrained_edge_coverage,
-    negative_edge_coverage,
-    once_max_once_edge_coverage,
-)
+from diblob.side_algorithms import constrained_edge_coverage
 
 graph = {
-    "s": ["x"], "x": ["a", "b"], "a": ["j"], "b": ["j"],
-    "j": ["u", "v"], "u": ["t"], "v": ["t"], "t": [],
+    "s": ["x"], "x": ["a", "b", "c"],
+    "a": ["j"], "b": ["j"], "c": ["j"], "j": ["u", "v", "w"],
+    "u": ["t"], "v": ["t"], "w": ["t"], "t": [],
 }
-limits = {"once": [("x", "u")], "max_once": [("x", "v")]}
-
-assert once_max_once_edge_coverage(graph, "s", "t", **limits)
-third_branch = {**graph, "x": ["a", "b", "c"], "c": ["j"]}
-assert not once_max_once_edge_coverage(third_branch, "s", "t", **limits)
-
-# The two walks in the table also satisfy these three extra constraints.
-assert constrained_edge_coverage(
-    graph, "s", "t", **limits,
-    positive=[("a", "u")], negative=[("a", "v")], always=[("b", "v")],
+rules = {
+    "negative": [("a", "w")], "always": [("c", "w")],
+    "once": [("x", "u")], "max_once": [("x", "v")],
+}
+required = [("a", "u"), ("b", "v"), ("c", "w")]
+assert constrained_edge_coverage(graph, "s", "t", positive=required, **rules)
+assert not constrained_edge_coverage(
+    graph, "s", "t", positive=required + [("b", "u")], **rules
 )
-# Forbidding x before u leaves the edge j → u impossible to cover.
-assert not negative_edge_coverage(graph, "s", "t", [("x", "u")])
 ```
 
-### How to read the constraints
+#### From a product state to a global decision
 
-Pass an adjacency mapping or a `DigraphManager`. The source and sink must be distinct, with no edges entering the source or leaving the sink. As in the paper, each vertex should lie on some source-to-sink walk. Parallel copies of an edge count as one directed edge.
-
-By default, an occurrence of `(x, y)` means two positions in **one walk** with `x` strictly before `y`. Adjacent positions count. For example, `x → a → x → y` contains two occurrences because both visits to `x` precede the same visit to `y`.
-
-| Keyword | Requirement for each pair `(x, y)` |
-| --- | --- |
-| `positive` | At least one test contains the pair. |
-| `negative` | No test contains the pair. |
-| `once` | Exactly one occurrence across the entire suite. |
-| `max_once` | At most one occurrence across the entire suite. |
-| `always` | Every visit to `x` has a later visit to `y` in the same test. |
-
-Use `literal=True` for the nonempty fragments in the paper's formal definitions. A witness then needs a vertex before `x`, between `x` and `y`, and after `y`. For example, `s → x → y → t` witnesses `positive=[("x", "y")]` only in the default mode. In literal mode, once a walk witnesses a limited pair, the uniqueness check also counts adjacent occurrences of that pair.
-
-### How the combined solver works
-
-The key observation is that each walk using an ONCE or MAX-ONCE pair consumes a resource that no other walk can use. With **b** such constraints, at most **b** walks can consume any of them. All other admissible walks can coexist freely.
-
-1. **Track one walk.** Build a [product graph](src/diblob/side_algorithms/_constraint_product.py). A vertex `(v, state)` records the current graph vertex and enough history to check the constraints. For example, reaching `u` after `x` sets the bit for `ONCE(x,u)`. Reject forbidden pairs and repeated uses of a limited pair. At the sink, reject walks with an outstanding ALWAYS obligation.
-2. **Read each accepting state.** Its signature records which limited pairs the walk used and which positive pairs it witnessed. A walk using no limited pair is *neutral*. Search backwards from neutral accepting states to find all edges that neutral walks can cover. Also discharge every positive obligation they can witness. In the two-test example there are no neutral walks.
-3. **Choose compatible walks.** Keep only product vertices that can reach an accepting state. Mark the source, sink and all constraint endpoints. Collapse strongly connected components (SCCs) and enumerate the sequences of marked SCCs a walk can visit. Choose sequences whose signatures use disjoint limited pairs, include every ONCE pair and witness the remaining positive pairs. Inside a visited SCC a walk can detour to cover every internal edge and still reach its chosen exit.
-4. **Locate the remaining edges.** Group unmarked vertices by their *profile*. This consists of the marks that can reach them and the marks they can reach, with no intermediate mark. Enumerate how the chosen walks cross remaining edges incident to marks or joining different profiles. Each crossing fixes an endpoint of a segment inside a profile.
-5. **Check each profile.** Collapse its SCCs and process them in topological order using [dynamic programming](src/diblob/side_algorithms/_profile_cover.py). Track which edge each segment uses to cross the current cut. Every edge crossing that cut needs a segment, and each segment can cross at most once. In the example, `a`, `b` and `j` share a profile. Just before `j`, two incoming edges fit the two segments. Adding `c → j` makes the cut too wide.
-
-### Pseudocode
+1. **Advance the [constraint automaton](src/diblob/side_algorithms/_constraint_product.py).** Keep the limited-pair memory from Section 2. Reject a transition completing a forbidden pair. Record each witnessed positive pair. For ALWAYS, a visit to `y` clears the pending obligation for `(x,y)` and a visit to `x` opens it. Clear before opening so that `ALWAYS(x,x)` requires another visit. Reject sink states with obligations still open.
+2. **Summarize accepting states.** The signature of a complete walk is `(U, P)`, the set of limited pairs used and the set of positive pairs witnessed. Keep the full product graph for routing. Different walks with the same signature may cover different edges.
+3. **Use neutral witnesses first.** Accepting signatures with `U = ∅` can coexist. Remove their positive witnesses from the outstanding set. A reverse search from their sink states identifies the edges they can cover. In the example, `(c,w)` is already satisfied at this point.
+4. **Check the outstanding obligations.** Start with the state `(∅, ∅)`. For each non-neutral signature, either skip it or add it if its limited pairs are disjoint from those already used. Store the union of used pairs and achieved positives. If no state satisfies every ONCE and outstanding POSITIVE constraint, reject. This is where the extra requirement `(b,u)` fails.
+5. **Check coverage.** Discard product vertices with no accepting continuation. Check that every edge occurs on some admissible walk. If neutral walks cover all edges, the signature check suffices. Otherwise enumerate compatible choices of marked SCC sequences for the non-neutral walks and run the shared check below.
 
 ```text
-CanCover(G, s, t, constraints)
-    H ← reachable product of G and the constraint automaton, starting at s
-    A ← accepting states at t
-    discard states of H that cannot reach A
-    if any original edge has no surviving copy in H
+Combined(G, s, t, constraints)
+    H ← reachable product of G and the constraint automaton
+    A ← sink states with no pending ALWAYS obligation
+    N ← states in A with no limited pair used
+    P ← required positive pairs minus those witnessed by N
+
+    states ← {(∅, ∅)}
+    for each distinct accepting signature (U, Q) with U nonempty
+        next ← copy of states
+        for each (used, achieved) in states
+            if used ∩ U is empty
+                add (used ∪ U, achieved ∪ (Q ∩ P)) to next
+        states ← next
+    if no state covers every ONCE pair and all of P
         return false
 
-    N ← states in A whose walks use no limited pair
-    R ← edges of G that no walk ending in N can cover
-    P ← positive pairs that no walk ending in N can witness
-    if no compatible set of signatures in A satisfies ONCE and P
+    discard product vertices that cannot reach A
+    if any original edge has no surviving copy
         return false
+    R ← original edges minus edges on product walks ending in N
     if R is empty
         return true
-
-    compute the SCCs of H and the profiles of unmarked vertices in G
-    for each compatible choice of marked SCC sequences satisfying ONCE and P
-        U ← R minus edges covered inside the selected marked SCCs
-        B ← edges of U touching a mark or crossing between profiles
-        for each feasible assignment of crossings covering B
-            derive the entry and exit of each segment inside a profile
-            if every remaining profile admits segments covering its edges
-                return true
+    for each choice of non-neutral marked SCC sequences whose signatures
+        have disjoint used sets and together cover ONCE and P
+        if RoutesCover(H, G, R, chosen sequences)
+            return true
     return false
 ```
 
-### Why the parameter is the number of constraints
+**Why this is FPT.** With `k` typed constraints, the automaton stores `O(k)` bits per history. The product has at most `2^O(k) · n` vertices and `2^O(k) · m` edges. With `b` limited pairs and `p` positive pairs, the signature check has at most `2^(b+p)` states. At most `b ≤ k` walks need individual routing. The full running time is `f(k) · poly(n + m)` by the argument below. If `b = 0`, every accepting walk is neutral, so the solver finishes after the obligation and reachability checks.
 
-Let `k` count all distinct typed constraints. The automaton uses a number of bits proportional to `k`, and there are at most `2k + 2` marked vertices. Thus the number of marked product SCCs depends only on `k`. Each walk visits each such SCC at most once in the condensation DAG.
+### Shared coverage check
 
-Between marks, the set of preceding marks can only grow and the set of following marks can only shrink. Each mark can therefore change each set at most once. This bounds the number of profile changes per segment, and hence the number of boundary crossings for the chosen walks, by a function of `k`. Within a profile, a cut wider than the number of available segments fails immediately. Otherwise the dynamic program has only a parameter-bounded number of crossing assignments per cut. Together these give the fixed-parameter running-time form `f(k) · poly(|V| + |E|)`. The dependence on `k` can still be large.
+The two solvers with occurrence limits still need to answer one question after selecting compatible signatures. **Can walks with these signatures cover all remaining edges at the same time?** This is the role of `RoutesCover` in both pseudocode listings. It summarizes several functions in [the combined solver](src/diblob/side_algorithms/constrained_edge_coverage.py).
 
-### Which function to use
+#### Marked SCCs and profiles
 
-- [`constrained_edge_coverage`](src/diblob/side_algorithms/constrained_edge_coverage.py) implements the combined algorithm above.
-- [`once_max_once_edge_coverage`](src/diblob/side_algorithms/once_max_once.py) calls the same solver with only ONCE and MAX-ONCE constraints.
-- [`negative_edge_coverage`](src/diblob/side_algorithms/negative.py) handles NEGATIVE alone. It tries possible orders of the last visits to constrained vertices. Between consecutive last visits, forward and reverse reachability identify edges that can occur on a valid walk. Different edges may use different walks because there is no shared occurrence limit. Literal mode uses a product graph with delayed activation of forbidden vertices.
+1. **Mark the important vertices.** Mark `s`, `t` and all constraint endpoints in the original graph `G`. In the product graph `H`, a marked SCC contains at least one copy of a marked vertex. Contracting SCCs gives a directed acyclic graph (DAG). A walk can visit each component only once after contraction. The solver enumerates possible sequences of marked SCCs from the root to each accepting state, leaving the stretches between them unspecified.
+2. **Cover edges inside visited marked SCCs.** Between any entry and exit of a strongly connected component, a walk can take detours to traverse every internal edge. This argument takes place in the product graph, so returning to a product vertex also restores its complete constraint state. Project the covered edges back to `G`.
+3. **Group unmarked vertices in the original graph.** For an unmarked vertex `z`, compute the marks that can reach `z` and the marks reachable from `z`, without passing another mark in either direction. These two sets form its *profile*. In the ONCE example, `i, a, b, j` all have profile `({x}, {u,v})`. In the mixed example, `a, b, c` themselves are marked because they occur in constraints.
+4. **Choose crossings.** An outstanding edge is a boundary edge if it touches a mark or joins distinct profiles. Enumerate product copies of these edges in an order consistent with each chosen SCC sequence. Use reachability for the gaps, stopping at the next marked SCC. When a gap lies inside a profile that still needs coverage, record its entry and exit vertices. Its automaton state stays fixed throughout the gap.
 
-Run the [constraint tests](tests/test_constrained_edge_coverage.py) from the repository root with `python -m pytest -q tests/test_constrained_edge_coverage.py` after installing the branch and pytest.
+**Why a profile can be checked as a unit.** Suppose a neutral walk uses an internal edge of a profile between consecutive marks `p` and `q`. For any other edge in that profile, its tail is reachable from `p` and its head can reach `q` without crossing another mark. Substituting this detour preserves the sequence of marks and the automaton state at `q`. Thus neutral walks can cover every internal edge of the profile. The same detour argument applies inside a selected marked product SCC, where a walk can return to its starting product vertex. The profiles left for the dynamic program still need all their internal edges covered.
+
+```text
+RoutesCover(H, G, R, sequences)
+    U ← R minus projected internal edges of the selected marked SCCs
+    B ← edges of U touching a mark or joining distinct profiles
+    if |B| exceeds the crossing bound below
+        return false
+    active ← profiles containing edges of U outside B
+    for each choice of feasible crossing sequences for the selected walks
+        if some edge in B is missing
+            continue
+        collect the fixed-endpoint segments in each active profile
+        if CoverProfile succeeds for every active profile
+            return true
+    return false
+```
+
+#### Dynamic programming inside a profile
+
+The [profile solver](src/diblob/side_algorithms/_profile_cover.py) takes a list of segments, each with a prescribed start and end. It contracts the SCCs of the subgraph induced by the profile. It retains each individual edge between components, even when two such edges connect the same pair of components.
+
+Process the components in topological order. A *cut* separates processed components from those still ahead. Each segment has one slot containing either the edge on which it crosses the cut or an empty value. A segment crosses any given cut at most once. Two segments may share an edge.
+
+```text
+CoverProfile(profile, segments)
+    D ← SCCs of the profile in topological order
+    if any cut has more crossing edges than there are segments
+        return false
+    states ← {all slots empty}
+    for each component C in D
+        next ← empty set
+        for each state in states
+            identify segments starting in C or arriving at C
+            reject this state if a segment due to end in C is absent
+            reject this state if C has internal edges and no segment visits C
+            clear the slots of segments ending in C
+            for each assignment of outgoing edges to the other visiting segments
+                keep the slots of segments passing over C unchanged
+                if every outgoing edge of C is assigned at least once
+                    add the resulting state to next
+        states ← next
+    return whether states contains the all-empty state
+```
+
+In the two-test example, consider the cut immediately before `j`. The edges `a → j` and `b → j` must both be crossed. Two segments from `i` to `j` can take one edge each. With `c → j` added, three distinct edges cross the cut, so two segments cannot cover them. Passing this width test alone is insufficient. The dynamic program also checks that the selected crossings connect the prescribed endpoints.
+
+#### Why the route check is FPT
+
+Let `h ≤ 2k + 2` be the number of marks. There are at most `h · 2^O(k)` marked product SCCs, since each contains a copy of a mark in some automaton state. Each of the `q ≤ k` selected walks visits each marked component at most once. Thus the number of possible marked SCC sequences and the total number `L` of marked SCC visits in a selection are bounded in terms of `k`.
+
+Along an unmarked stretch, the set of preceding marks can only grow and the set of following marks can only shrink. Each mark can change each set at most once. At most `2h` profile changes are possible per stretch. Each marked SCC visit also allows one entering and one leaving edge. The implementation therefore skips a selection if the number of outstanding boundary edges exceeds `2h(L + q) + 2L`.
+
+Each boundary edge has at most `2^O(k)` product copies. Between marked SCCs the solver searches over these bounded choices and uses graph reachability for the intervening gaps. This bounds the number of segments in terms of `k`. With `d` segments, a surviving cut has at most `d` crossing edges and at most `(d + 1)^d` slot assignments. The remaining graph traversals and scans have polynomial cost in the input size.
+
+### Literal mode
+
+All three functions accept `literal=True`. The formal decomposition `prefix · x · middle · y · suffix` then requires a vertex in each of the three fragments. A pair involving the source or sink cannot witness this pattern. For ONCE and MAX-ONCE, once a walk witnesses the pattern, the uniqueness check also counts adjacent ordered occurrences of that pair. For ALWAYS, each internal trigger needs a later internal target with a vertex in between.
+
+```python
+from diblob.side_algorithms import negative_edge_coverage
+
+adjacent = {"s": ["x"], "x": ["y"], "y": ["t"], "t": []}
+spaced = {**adjacent, "x": ["z"], "z": ["y"]}
+pair = [("x", "y")]
+assert not negative_edge_coverage(adjacent, "s", "t", pair)
+assert negative_edge_coverage(adjacent, "s", "t", pair, literal=True)
+assert not negative_edge_coverage(spaced, "s", "t", pair, literal=True)
+```
+
+For NEGATIVE alone, literal mode uses a separate product search. At `(v, F)`, the set `F` contains targets forbidden by visits strictly **before** `v`. Test each successor against `F` before adding the targets forbidden by `v`. This delay permits `x → y` while rejecting `x → z → y`. A reverse search from reachable sink states collects edges on legal walks. With `r` distinct forbidden targets there are at most `2^r` copies of each vertex and edge, giving `2^O(k) · (n + m)` time and space. The mixed solver and its ONCE wrapper handle literal mode inside their common automaton.
+
+### Running the tests
+
+After installing this branch and pytest, run the [constraint tests](tests/test_constrained_edge_coverage.py) from the repository root.
+
+```sh
+python -m pytest -q tests/test_constrained_edge_coverage.py
+```
 
 ## NSwitch Coverage
 NSwitch coverage is a software testing criterion that requires tests to cover all possible sequences of exactly N transitions between states in a system's control flow or state machine.
